@@ -201,7 +201,7 @@ if result:
         level_view = result["levels"].copy()
         level_view["level_type"] = level_view["side"].map({
             "SUPPORT": "🟢 SUPPORT", "RESISTANCE": "🔴 RESISTANCE", "REFERENCE": "⚪ REFERENCE"
-        }).fillna(level_view.side)
+        }).fillna(level_view["side"])
         level_view = level_view[["name", "price", "level_type", "source", "timestamp"]]
         st.dataframe(level_view, use_container_width=True, hide_index=True)
     with right:
