@@ -52,7 +52,8 @@ def _ltype(name: str) -> str:
 
 def day_events(args) -> list[dict]:
     """All candidate entries in one session (both strategies)."""
-    day, prior_tail, daily, cfg = args
+    day, prior_tail, daily, cfg = args[:4]
+    include_bo = args[4] if len(args) > 4 else True
     buf = float(cfg.breakout_buffer_points)
     last_entry = time.fromisoformat(cfg.last_entry_time)
     session_day = pd.Timestamp(day.timestamp.iloc[0]).date()
@@ -70,7 +71,7 @@ def day_events(args) -> list[dict]:
         levels = fast_levels(today, prior_daily, cfg)
         a = float(atr[k]) if np.isfinite(atr[k]) else np.nan
         # --- BO: the app's own signal --------------------------------------
-        if k + 1 >= 20 and _could_trigger(today, levels, cfg):
+        if include_bo and k + 1 >= 20 and _could_trigger(today, levels, cfg):
             sigs, _, _ = evaluate_signals(today, levels, cfg)
             if sigs:
                 s = sigs[0]

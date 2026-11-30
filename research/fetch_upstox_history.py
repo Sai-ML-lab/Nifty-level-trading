@@ -45,6 +45,8 @@ def main() -> None:
     ap.add_argument("--start", required=True)
     ap.add_argument("--end", required=True)
     ap.add_argument("--out", type=Path, default=Path("data/history"))
+    ap.add_argument("--instrument", default="NSE_INDEX|Nifty 50",
+                    help='e.g. "NSE_INDEX|Nifty Bank" or "NSE_INDEX|Nifty Fin Service"')
     ap.add_argument("--vix-only", action="store_true",
                     help="only download India VIX daily candles to <out>/vix_daily.csv")
     a = ap.parse_args()
@@ -57,18 +59,19 @@ def main() -> None:
         print(f"saved {len(vix)} VIX daily candles to {a.out}")
         return
     a.out.mkdir(parents=True, exist_ok=True)
+    key = quote(a.instrument, safe="")
     start, end = pd.Timestamp(a.start), pd.Timestamp(a.end)
     rows = []
     month = start.replace(day=1)
     while month <= end:
         frm = max(month, start)
         to = min(month + pd.offsets.MonthEnd(0), end)
-        rows += _get(f"{BASE}/{KEY}/minutes/5/{to:%Y-%m-%d}/{frm:%Y-%m-%d}")
+        rows += _get(f"{BASE}/{key}/minutes/5/{to:%Y-%m-%d}/{frm:%Y-%m-%d}")
         print(f"{frm:%Y-%m}: {len(rows)} candles so far", flush=True)
         month += pd.offsets.MonthBegin(1)
         time.sleep(0.3)
     candles = normalize_candles(rows)
-    daily = normalize_candles(_get(f"{BASE}/{KEY}/days/1/{end:%Y-%m-%d}/{(start - pd.Timedelta(days=10)):%Y-%m-%d}"))
+    daily = normalize_candles(_get(f"{BASE}/{key}/days/1/{end:%Y-%m-%d}/{(start - pd.Timedelta(days=10)):%Y-%m-%d}"))
     candles.to_csv(a.out / "nifty_5m.csv", index=False)
     daily.to_csv(a.out / "nifty_daily.csv", index=False)
     print(f"saved {len(candles)} 5m candles and {len(daily)} daily candles to {a.out}")
