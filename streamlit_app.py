@@ -16,6 +16,7 @@ from nifty_trader.config import settings
 from nifty_trader.engine import TradingEngine
 from nifty_trader.execution import approve_and_submit, sync_live_order
 from nifty_trader.db import Store
+from nifty_trader.dashboard_utils import filter_trades_by_mode
 
 IST = ZoneInfo("Asia/Kolkata")
 st.set_page_config(page_title="NIFTY Level Trader", page_icon="📈", layout="wide")
@@ -155,8 +156,8 @@ if result:
     try:
         import plotly.graph_objects as go
         candles = result["candles"].tail(100)
-        fig = go.Figure(data=[go.Candlestick(x=candles.timestamp, open=candles.open,
-                    high=candles.high, low=candles.low, close=candles.close, name="NIFTY")])
+        fig = go.Figure(data=[go.Candlestick(x=candles["timestamp"], open=candles["open"],
+                    high=candles["high"], low=candles["low"], close=candles["close"], name="NIFTY")])
         level_rows = result["levels"].sort_values("price").to_dict("records")
         side_colors = {"SUPPORT": "#16a34a", "RESISTANCE": "#dc2626", "REFERENCE": "#6b7280"}
         # Place legible, colour-coded labels at the right edge of the chart so
@@ -198,7 +199,7 @@ if result:
     with left:
         st.subheader("Detected and manual levels")
         level_view = result["levels"].copy()
-        level_view["level_type"] = level_view.side.map({
+        level_view["level_type"] = level_view["side"].map({
             "SUPPORT": "🟢 SUPPORT", "RESISTANCE": "🔴 RESISTANCE", "REFERENCE": "⚪ REFERENCE"
         }).fillna(level_view.side)
         level_view = level_view[["name", "price", "level_type", "source", "timestamp"]]
@@ -274,7 +275,7 @@ if result:
             "Option-chain expiry", expiry_options, index=expiry_options.index(default_expiry),
             key="option_chain_expiry",
         )
-        selected_frame = result["options"][result["options"].expiry.astype(str).eq(str(selected_expiry))].copy()
+        selected_frame = result["options"][result["options"]["expiry"].astype(str).eq(str(selected_expiry))].copy()
         selected_summary = summary_by_expiry[selected_expiry]
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Call OI", f"{selected_summary.get('call_oi', 0):,.0f}")
@@ -405,7 +406,8 @@ with paper:
         st.dataframe(open_view[open_cols], use_container_width=True, hide_index=True)
     p_all = store.trades("CLOSED")
     if not p_all.empty:
-        closed_view = _expand_contract_details(p_all[p_all.mode == "PAPER"], source="trade")
+        paper_closed = filter_trades_by_mode(p_all, "PAPER")
+        closed_view = _expand_contract_details(paper_closed, source="trade")
         closed_cols = [c for c in [
             "direction", "contract_expiry", "contract_option_type", "contract_strike",
             "contract_otm_distance_points", "entry_price", "exit_price", "quantity",
@@ -418,7 +420,7 @@ with live:
     st.warning("Live order placement is off by default. Arming requires LIVE_TRADING_ENABLED=1, ALLOW_LIVE_ORDERS=1 and UPSTOX_ACCESS_TOKEN in your local .env. Each order, including exits, requires a matching approval phrase.")
     live_signals = store.recent_signals(100)
     if not live_signals.empty:
-        ready = live_signals[live_signals.status == "READY"]
+        ready = live_signals[live_signals["status"].eq("READY")]
         if not ready.empty:
             ready = _expand_contract_details(ready, source="signal")
             ready_by_id = {x["signal_id"]: x for x in ready.to_dict("records")}
