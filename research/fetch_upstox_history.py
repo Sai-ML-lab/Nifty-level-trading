@@ -45,7 +45,17 @@ def main() -> None:
     ap.add_argument("--start", required=True)
     ap.add_argument("--end", required=True)
     ap.add_argument("--out", type=Path, default=Path("data/history"))
+    ap.add_argument("--vix-only", action="store_true",
+                    help="only download India VIX daily candles to <out>/vix_daily.csv")
     a = ap.parse_args()
+    if a.vix_only:
+        a.out.mkdir(parents=True, exist_ok=True)
+        vkey = quote("NSE_INDEX|India VIX", safe="")
+        start, end = pd.Timestamp(a.start), pd.Timestamp(a.end)
+        vix = normalize_candles(_get(f"{BASE}/{vkey}/days/1/{end:%Y-%m-%d}/{(start - pd.Timedelta(days=10)):%Y-%m-%d}"))
+        vix.to_csv(a.out / "vix_daily.csv", index=False)
+        print(f"saved {len(vix)} VIX daily candles to {a.out}")
+        return
     a.out.mkdir(parents=True, exist_ok=True)
     start, end = pd.Timestamp(a.start), pd.Timestamp(a.end)
     rows = []

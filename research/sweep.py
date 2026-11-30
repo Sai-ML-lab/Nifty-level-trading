@@ -170,7 +170,7 @@ def replay(days: dict, events: pd.DataFrame, entry: dict, ex: dict, cfg, cost: f
         ev = ev[~ev.level_type.isin(KEY_LEVELS)]
     if entry["direction"] != "both":
         ev = ev[ev.direction == entry["direction"]]
-    ev = ev[[_time_ok(t, entry["time"]) for t in ev.entry_hhmm]]
+    ev = ev[np.array([_time_ok(t, entry["time"]) for t in ev.entry_hhmm], dtype=bool)]
     rows, buf = [], float(cfg.breakout_buffer_points)
     for date, g in ev.groupby("date", sort=True):
         o, h, l, c, te = days[date]
