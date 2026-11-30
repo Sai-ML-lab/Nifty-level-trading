@@ -1325,3 +1325,36 @@ def test_streamlit_displays_refresh_time_candle_window_and_contract_distance():
     assert 'candle_window(last["timestamp"], 5)' in source
     assert "contract_otm_distance_points" in source
     assert "Eligible OTM contracts" in source
+
+
+
+def test_dashboard_trade_filter_uses_mode_column_not_dataframe_method():
+    from nifty_trader.dashboard_utils import filter_trades_by_mode
+
+    trades = pd.DataFrame([
+        {"trade_id": "paper-1", "mode": "PAPER", "net_pnl": 125.0},
+        {"trade_id": "live-1", "mode": "LIVE", "net_pnl": 250.0},
+        {"trade_id": "paper-2", "mode": "PAPER", "net_pnl": -50.0},
+    ])
+
+    paper = filter_trades_by_mode(trades, "PAPER")
+    assert paper["trade_id"].tolist() == ["paper-1", "paper-2"]
+    assert paper["net_pnl"].tolist() == [125.0, -50.0]
+    assert len(trades) == 3  # Filtering must not mutate the stored result.
+
+
+def test_dashboard_trade_filter_rejects_missing_mode_column():
+    from nifty_trader.dashboard_utils import filter_trades_by_mode
+
+    with pytest.raises(KeyError, match="required 'mode' column"):
+        filter_trades_by_mode(pd.DataFrame([{"trade_id": "t1"}]), "PAPER")
+
+
+def test_dashboard_uses_explicit_dataframe_column_indexing():
+    from pathlib import Path
+
+    source = Path("streamlit_app.py").read_text(encoding="utf-8")
+    assert 'filter_trades_by_mode(p_all, "PAPER")' in source
+    assert "p_all.mode" not in source
+    assert 'live_signals["status"]' in source
+    assert 'level_view["side"]' in source
