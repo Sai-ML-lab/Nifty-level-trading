@@ -37,6 +37,8 @@ from backtest_ideas import WARMUP_BARS, _simulate_exit, fast_levels, load_histor
 from nifty_trader.config import Settings  # noqa: E402
 from nifty_trader.levels import next_target  # noqa: E402
 
+KEY_LEVELS = ("ORH", "ORL", "PDH", "PDL", "PDC")
+
 VARIANTS = {
     "fb_w1_2R": {"window": 1, "target": "r", "r": 2.0, "exit": "fixed"},
     "fb_w2_2R": {"window": 2, "target": "r", "r": 2.0, "exit": "fixed"},
@@ -45,6 +47,11 @@ VARIANTS = {
     "fb_w2_1R": {"window": 2, "target": "r", "r": 1.0, "exit": "fixed"},
     "fb_w2_level": {"window": 2, "target": "level", "min_rr": 1.2, "exit": "fixed"},
     "fb_w2_managed": {"window": 2, "target": "r", "r": 3.0, "exit": "managed"},
+    # Rules chosen after the 2023-2025 slice analysis; validate only on unseen data.
+    "fb_key_managed": {"window": 2, "target": "r", "r": 3.0, "exit": "managed",
+                       "level_types": KEY_LEVELS},
+    "fb_key_managed_skip_midday": {"window": 2, "target": "r", "r": 3.0, "exit": "managed",
+                                   "level_types": KEY_LEVELS, "skip": ("11:30", "13:30")},
 }
 
 
@@ -105,6 +112,14 @@ def run_fb_day(args) -> list[dict]:
             continue
 
         if traded_today >= cfg.max_trades_per_day:
+            k += 1
+            continue
+        allowed_types = p.get("level_types")
+        level_type = re.sub(r"_\d+$", "", str(signal["name"]))
+        entry_hhmm = pd.Timestamp(day.iloc[k + 1].timestamp).strftime("%H:%M")
+        skip = p.get("skip")
+        if (allowed_types and level_type not in allowed_types) or (skip and skip[0] <= entry_hhmm < skip[1]):
+            pending = []
             k += 1
             continue
         direction = "SHORT" if signal["up"] else "LONG"
@@ -173,6 +188,8 @@ def main() -> None:
     ap.add_argument("--variants", nargs="*", default=list(VARIANTS))
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--slice-baseline", type=Path, help="trades CSV from backtest_ideas.py to break down")
+    ap.add_argument("--cost-points", type=float, default=2.0,
+                    help="round-trip cost in spot points (option spread, slippage, charges via delta)")
     args = ap.parse_args()
     candles, daily = load_history(args.data)
     sessions = [g.reset_index(drop=True) for _, g in candles.groupby(candles.timestamp.dt.date)]
@@ -196,6 +213,9 @@ def main() -> None:
         trades.to_csv(args.out / f"trades_{name}.csv", index=False)
         entry = {"all": summarize(trades, len(sessions))}
         if not trades.empty:
+            net = trades.r - args.cost_points / trades.risk_points
+            entry["all"]["expectancy_after_cost_r"] = round(float(net.mean()), 3)
+            entry["all"]["cost_points"] = args.cost_points
             entry["first_half"] = summarize(trades[trades.date < split], half)
             entry["second_half"] = summarize(trades[trades.date >= split], len(sessions) - half)
             entry["by_exit_reason"] = trades.exit_reason.value_counts().to_dict()
