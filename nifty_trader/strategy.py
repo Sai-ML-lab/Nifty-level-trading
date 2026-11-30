@@ -47,6 +47,8 @@ def _retest_found(df: pd.DataFrame, level_price: float, direction: str, cfg) -> 
     current = df.iloc[-1]
     for j in range(start, len(df) - 1):
         before, breakout = df.iloc[j - 1], df.iloc[j]
+        if pd.Timestamp(before.timestamp).date() != pd.Timestamp(current.timestamp).date():
+            continue  # a breakout must happen within the current session
         interim = df.iloc[j + 1:-1]
         if direction == "LONG":
             crossed = float(before.close) <= level_price + buffer and float(breakout.close) > level_price + buffer
@@ -85,7 +87,17 @@ def evaluate_signals(candles: pd.DataFrame, levels: pd.DataFrame, cfg) -> tuple[
     ordered = candles.sort_values("timestamp").reset_index(drop=True).copy()
     try:
         tail_ts = pd.to_datetime(ordered.timestamp.tail(20))
-        if len(tail_ts) < 20 or not (tail_ts.diff().dropna() == pd.Timedelta(minutes=5)).all():
+        steps = tail_ts.diff().dropna()
+        contiguous = steps == pd.Timedelta(minutes=5)
+        if bool(getattr(cfg, "allow_prior_session_warmup", False)):
+            # Opt-in: indicators may warm up on the previous session's bars.
+            # Only a session change may break 5-minute contiguity; at most one.
+            dates = tail_ts.dt.date
+            session_break = (dates != dates.shift(1)).iloc[1:].to_numpy()
+            contiguous = contiguous | session_break
+            if int(session_break.sum()) > 1:
+                contiguous = contiguous & False
+        if len(tail_ts) < 20 or not contiguous.all():
             empty_context["data_quality"] = "GAPPED_5M_DATA"
             return [], ordered, empty_context
     except (TypeError, ValueError):
@@ -123,15 +135,16 @@ def evaluate_signals(candles: pd.DataFrame, levels: pd.DataFrame, cfg) -> tuple[
     signals: list[dict] = []
     diagnostics: list[dict] = []
     buffer = float(cfg.breakout_buffer_points)
+    same_session = pd.Timestamp(prev.timestamp).date() == pd.Timestamp(bar.timestamp).date()
     for _, level in levels.iterrows():
         level_price = float(level.price)
         level_name = str(level["name"])
         level_side = str(level.get("side", "REFERENCE")).upper()
         can_break_long = level_side in {"RESISTANCE", "REFERENCE"}
         can_break_short = level_side in {"SUPPORT", "REFERENCE"}
-        long_break = bool(can_break_long and float(prev.close) <= level_price + buffer
+        long_break = bool(same_session and can_break_long and float(prev.close) <= level_price + buffer
                           and float(bar.close) > level_price + buffer)
-        short_break = bool(can_break_short and float(prev.close) >= level_price - buffer
+        short_break = bool(same_session and can_break_short and float(prev.close) >= level_price - buffer
                            and float(bar.close) < level_price - buffer)
 
         for direction, immediate_trigger, allowed_side in (
@@ -152,7 +165,8 @@ def evaluate_signals(candles: pd.DataFrame, levels: pd.DataFrame, cfg) -> tuple[
             fvg_status = "DISABLED" if not fvg_enabled else "PASS" if fvg_pass else "FAIL"
             rsi_status = "PASS" if rsi_pass else ("FAIL" if rsi_required else "NOT_REQUIRED")
 
-            target = next_target(levels, float(bar.close), direction)
+            min_target_distance = float(getattr(cfg, "min_target_atr_multiple", 0.0) or 0.0) * float(bar.atr_14)
+            target = next_target(levels, float(bar.close), direction, min_target_distance)
             plan = None
             if target is not None:
                 entry = float(bar.close)

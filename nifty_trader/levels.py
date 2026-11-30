@@ -76,8 +76,11 @@ def build_levels(intraday: pd.DataFrame, daily: pd.DataFrame,
             .sort_values("price").reset_index(drop=True))
 
 
-def next_target(levels: pd.DataFrame, entry: float, direction: str) -> float | None:
-    """Nearest directional target; a support label is not a long target, etc."""
+def next_target(levels: pd.DataFrame, entry: float, direction: str,
+                min_distance: float = 0.0) -> float | None:
+    """Nearest directional target at least ``min_distance`` points away.
+
+    A support label is not a long target, etc."""
     if levels.empty:
         return None
     eligible_sides = {"RESISTANCE", "REFERENCE"} if direction == "LONG" else {"SUPPORT", "REFERENCE"}
@@ -86,7 +89,7 @@ def next_target(levels: pd.DataFrame, entry: float, direction: str) -> float | N
     eligible = levels[levels.get("side", pd.Series("REFERENCE", index=levels.index)).astype(str).str.upper().isin(eligible_sides)]
     prices = pd.to_numeric(eligible.price, errors="coerce").dropna()
     if direction == "LONG":
-        candidates = sorted(set(float(x) for x in prices if x > entry))
+        candidates = sorted(set(float(x) for x in prices if x > entry + min_distance))
     else:
-        candidates = sorted(set(float(x) for x in prices if x < entry), reverse=True)
+        candidates = sorted(set(float(x) for x in prices if x < entry - min_distance), reverse=True)
     return candidates[0] if candidates else None
