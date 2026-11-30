@@ -34,7 +34,52 @@ def stage_paper_trade(signal: dict, option: dict, lot_size: int, cfg, store,
     return {"status": "OPEN", "trade": trade, "sizing": sizing.__dict__}
 
 
+def stage_fb_paper_trade(signal: dict, option: dict, sizing, cfg, store) -> dict:
+    """Open a paper-only failed-breakout put with its managed exit plan in the payload."""
+    if signal.get("entry_mode") != "FAILED_BREAKOUT":
+        return {"status": "REJECTED", "reason": "Not a failed-breakout signal"}
+    if not sizing.allowed:
+        return {"status": "REJECTED", "reason": sizing.reason}
+    fill = float(option["ask"]) + float(cfg.slippage_points)
+    trade = {
+        "trade_id": uuid.uuid4().hex[:20], "signal_id": signal["signal_id"], "mode": "PAPER",
+        "direction": signal["direction"], "instrument_key": option["instrument_key"],
+        "expiry": option["expiry"], "entry_price": fill, "quantity": sizing.quantity,
+        "lot_size": int(option["lot_size"]), "spot_entry": signal["spot_entry"],
+        "spot_stop": signal["spot_stop"], "spot_target": signal["spot_target"],
+        # Catastrophic backstop only; the spot stop/trail manages the trade.
+        "premium_stop": fill * (1 - float(getattr(cfg, "fb_premium_backstop_pct", 0.6))),
+        "status": "OPEN", "opened_at": datetime.now(IST).isoformat(),
+        "payload": json.dumps({"strategy": "FAILED_BREAKOUT", "paper_only": True,
+                               "exit_plan": signal["exit_plan"], "initial_quantity": sizing.quantity,
+                               "sizing": sizing.__dict__, "entry_quote": option}, default=str),
+    }
+    if not store.save_trade(trade):
+        return {"status": "ALREADY_EXISTS", "reason": "A paper trade already exists for this signal"}
+    return {"status": "OPEN", "trade": trade, "sizing": sizing.__dict__}
+
+
+def partial_close_paper_trade(trade: dict, exit_bid: float, lots_to_close: int, reason: str, cfg, store) -> dict:
+    """Sell part of an open paper position; realised P&L is kept in the payload until the final close."""
+    lot = max(1, int(trade["lot_size"]))
+    qty = int(lots_to_close) * lot
+    if qty <= 0 or qty >= int(trade["quantity"]):
+        raise ValueError("Partial close must leave part of the position open")
+    fill = max(0.0, float(exit_bid) - cfg.slippage_points)
+    gross = (fill - float(trade["entry_price"])) * qty
+    charges = float(getattr(cfg, "estimated_round_trip_cost_per_lot", 0.0)) * lots_to_close
+    payload = json.loads(trade.get("payload") or "{}")
+    payload.setdefault("partials", []).append({"quantity": qty, "exit_price": fill, "gross_pnl": gross,
+                                               "charges": charges, "reason": reason,
+                                               "exited_at": datetime.now(IST).isoformat()})
+    store.update_trade(trade["trade_id"], quantity=int(trade["quantity"]) - qty,
+                       payload=json.dumps(payload, default=str))
+    return {"quantity": qty, "exit_price": fill, "gross_pnl": gross, "charges_estimate": charges}
+
+
 def stage_live_order(signal: dict, option: dict, lot_size: int, cfg, store) -> dict:
+    if signal.get("entry_mode") == "FAILED_BREAKOUT" or signal.get("paper_only"):
+        return {"status": "REJECTED", "reason": "Failed-breakout signals are paper only and cannot be sent live"}
     if not cfg.live_is_armed:
         return {"status": "REJECTED", "reason": "Live trading is not armed. LIVE_TRADING_ENABLED=1 and ALLOW_LIVE_ORDERS=1 plus an access token are required."}
     if signal.get("direction") not in {"LONG", "SHORT"}:
@@ -334,6 +379,12 @@ def close_paper_trade(trade: dict, exit_bid: float, reason: str, cfg, store) -> 
     gross = (fill - float(trade["entry_price"])) * int(trade["quantity"])
     # Configurable placeholder; replace with actual broker charge statement during reconciliation.
     charges = float(getattr(cfg, "estimated_round_trip_cost_per_lot", 0.0)) * (int(trade["quantity"]) / max(1, int(trade["lot_size"])))
+    try:
+        partials = json.loads(trade.get("payload") or "{}").get("partials", [])
+    except (TypeError, ValueError, AttributeError):
+        partials = []
+    gross += sum(float(p.get("gross_pnl", 0)) for p in partials)
+    charges += sum(float(p.get("charges", 0)) for p in partials)
     net = gross - charges
     store.update_trade(trade["trade_id"], status="CLOSED", exit_price=fill,
                        exited_at=datetime.now(IST).isoformat(), exit_reason=reason,

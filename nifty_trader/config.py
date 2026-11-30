@@ -73,6 +73,21 @@ class Settings:
     estimated_round_trip_cost_per_lot: float = _float("ESTIMATED_ROUND_TRIP_COST_PER_LOT", 100.0)
     max_position_value_inr: float = _float("MAX_POSITION_VALUE_INR", 15000.0)
 
+    # Morning failed-breakout short (paper only; see docs/FAILED_BREAKOUT_PAPER.md).
+    # A close above ORH/PDH/PDC that closes back below it within FB_WINDOW_BARS bars,
+    # before FB_LAST_ENTRY_TIME, buys a weekly put. Never routed to live orders.
+    fb_enabled: bool = _bool("FB_ENABLED", False)
+    fb_window_bars: int = _int("FB_WINDOW_BARS", 3)
+    fb_last_entry_time: str = os.getenv("FB_LAST_ENTRY_TIME", "10:30")
+    fb_stop_multiplier: float = _float("FB_STOP_MULTIPLIER", 2.5)
+    fb_partial_r: float = _float("FB_PARTIAL_R", 1.0)
+    fb_trail_atr: float = _float("FB_TRAIL_ATR", 2.0)
+    fb_put_itm_points: float = _float("FB_PUT_ITM_POINTS", 100.0)
+    fb_max_lots: int = _int("FB_MAX_LOTS", 2)
+    fb_risk_per_trade_inr: float = _float("FB_RISK_PER_TRADE_INR", 5000.0)
+    fb_max_position_value_inr: float = _float("FB_MAX_POSITION_VALUE_INR", 40000.0)
+    fb_premium_backstop_pct: float = _float("FB_PREMIUM_BACKSTOP_PCT", 0.6)
+
     live_trading_enabled: bool = _bool("LIVE_TRADING_ENABLED", False)
     allow_live_orders: bool = _bool("ALLOW_LIVE_ORDERS", False)
     live_product: str = os.getenv("LIVE_PRODUCT", "I")
