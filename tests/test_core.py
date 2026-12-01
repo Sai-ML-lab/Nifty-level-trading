@@ -31,6 +31,9 @@ def cfg(**overrides):
         slippage_points=0.5, live_is_armed=False, live_product="I",
         stale_data_seconds=360, max_trades_per_day=2, max_daily_loss_inr=2000,
         estimated_round_trip_cost_per_lot=100,
+        # Tests run at any wall-clock time; market_is_open is monkeypatched where needed,
+        # so the last-entry cut-off must not depend on when CI happens to run.
+        last_entry_time="23:59",
     )
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -676,7 +679,7 @@ def _engine_cfg(tmp_path, **overrides):
         immediate_entry_enabled=True, retest_entry_enabled=True, retest_bars=3,
         breakout_buffer_points=2.0, retest_tolerance_points=8.0,
         atr_stop_multiplier=1.0, min_reward_risk=1.0,
-        stale_data_seconds=180, max_signal_age_seconds=180, last_entry_time="15:00",
+        stale_data_seconds=180, max_signal_age_seconds=180, last_entry_time="23:59",
         max_trades_per_day=2, max_daily_loss_inr=2000,
         risk_per_trade_inr=2000, max_lots=1, max_position_value_inr=15000,
         premium_stop_loss_pct=0.35, slippage_points=0.5,
@@ -744,7 +747,8 @@ def test_full_engine_pipeline_opens_one_paper_trade_and_persists_diagnostics(tmp
     monkeypatch.setattr(risk, "market_is_open", lambda now=None: True)
     # Anchor the synthetic latest completed bar just 10 seconds behind now;
     # a test running mid-bar must not expect a stale signal to be traded.
-    now = pd.Timestamp.now(tz=IST).floor("5min") + pd.Timedelta(seconds=10)
+    # Pin the poll to 11:00 IST today so the 15:20 time exit cannot fire when CI runs late.
+    now = pd.Timestamp.now(tz=IST).normalize() + pd.Timedelta(hours=11, seconds=10)
     candles, daily = _engine_market(now)
     c = _engine_cfg(tmp_path)
     engine = TradingEngine(c, client=_FakeEngineClient(candles, daily))

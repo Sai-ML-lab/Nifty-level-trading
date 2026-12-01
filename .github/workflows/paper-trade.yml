@@ -1,0 +1,104 @@
+# Free paper trading on GitHub Actions (public repo: standard runners cost nothing).
+# PAPER ONLY. Needs one repository secret: UPSTOX_ANALYTICS_TOKEN (read-only, valid 1 year).
+# See docs/DEPLOY_FREE_PAPER.md.
+name: paper-trade
+
+on:
+  schedule:
+    # GitHub cron is UTC and can start late, so both runs start well before they are needed.
+    - cron: "37 2 * * 1-5"   # 08:07 IST: waits for 09:15, trades the morning, hands over at 12:00
+    - cron: "17 5 * * 1-5"   # 10:47 IST: queues behind the morning run, then runs to 15:32
+  workflow_dispatch:
+    inputs:
+      stop_at:
+        description: "Stop time HH:MM IST (blank = automatic)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write   # only to push the ledger CSVs to the paper-ledger branch
+
+concurrency:
+  group: paper-trade   # one runner at a time owns the database
+  cancel-in-progress: false
+
+jobs:
+  session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+      # Hard paper-only settings. These override anything else.
+      UPSTOX_ACCESS_TOKEN: ""
+      LIVE_TRADING_ENABLED: "0"
+      ALLOW_LIVE_ORDERS: "0"
+      FB_ENABLED: ${{ vars.FB_ENABLED || '1' }}
+      FB_PUT_ITM_POINTS: ${{ vars.FB_PUT_ITM_POINTS || '100' }}
+      # Only the failed-breakout strategy trades unless you set these repository variables to 1.
+      IMMEDIATE_ENTRY_ENABLED: ${{ vars.IMMEDIATE_ENTRY_ENABLED || '0' }}
+      RETEST_ENTRY_ENABLED: ${{ vars.RETEST_ENTRY_ENABLED || '0' }}
+      TRADER_DB_PATH: data/trader.sqlite3
+      TRADER_DATA_DIR: data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Restore paper database
+        uses: actions/cache/restore@v4
+        with:
+          path: data/trader.sqlite3
+          key: paper-db-${{ github.run_id }}
+          restore-keys: paper-db-
+
+      - name: Run paper session
+        env:
+          STOP_AT: ${{ inputs.stop_at }}
+        run: |
+          if [[ "$STOP_AT" =~ ^[0-9]{2}:[0-9]{2}$ ]]; then
+            python scripts/paper_session.py --ledger-dir ledger --stop-at "$STOP_AT"
+          else
+            python scripts/paper_session.py --ledger-dir ledger
+          fi
+
+      - name: Save paper database
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/trader.sqlite3
+          key: paper-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Job summary
+        if: always()
+        run: cat ledger/README.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload database copy
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-db-${{ github.run_id }}
+          path: data/trader.sqlite3
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Push ledger to the paper-ledger branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f ledger/README.md ] || exit 0
+          work="$RUNNER_TEMP/ledger-branch"
+          mkdir -p "$work" && cd "$work"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin paper-ledger; then git checkout -q -B paper-ledger FETCH_HEAD; else git checkout -q --orphan paper-ledger; fi
+          cp -r "$GITHUB_WORKSPACE/ledger/." .
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Paper ledger $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M') IST"
+          git push -q origin paper-ledger

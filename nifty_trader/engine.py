@@ -11,7 +11,9 @@ import pandas as pd
 
 from .config import Settings, settings
 from .db import Store
-from .execution import stage_paper_trade, stage_live_order, stage_live_exit, close_paper_trade
+from .execution import (stage_paper_trade, stage_live_order, stage_live_exit, close_paper_trade,
+                        stage_fb_paper_trade, partial_close_paper_trade)
+from . import failed_breakout as fb
 from .levels import build_levels
 from .option_chain import normalize_option_chain, attach_snapshot_change, chain_summary, choose_expiry
 from .risk import pretrade_gate
@@ -33,6 +35,8 @@ class TradingEngine:
         self._daily_cache: pd.DataFrame | None = None
         self._daily_cache_date = None
         self._option_errors: list[dict] = []
+        self._prior_tail: pd.DataFrame | None = None
+        self._prior_tail_date = None
         Path(cfg.data_dir).mkdir(parents=True, exist_ok=True)
 
     def strategy_settings(self):
@@ -126,6 +130,124 @@ class TradingEngine:
             combined.append(frame)
         return frames, pd.concat(combined, ignore_index=True) if combined else pd.DataFrame()
 
+    def _prior_session_tail(self, ts: pd.Timestamp) -> pd.DataFrame | None:
+        """Last 5-minute bars of the previous session, to warm up ATR(14) before 10:30."""
+        if self._prior_tail_date == ts.date():
+            return self._prior_tail
+        self._prior_tail_date = ts.date()
+        self._prior_tail = None
+        self._prior_tail_error = None
+        try:
+            hist = self.client.historical_candles(self.cfg.instrument_key, (ts - pd.Timedelta(days=10)).date(),
+                                                  (ts - pd.Timedelta(days=1)).date(), "minutes", 5)
+            if hist is not None and not hist.empty:
+                hist = hist.sort_values("timestamp")
+                dates = hist.timestamp.map(lambda x: pd.Timestamp(x).date())
+                prior = hist[dates < ts.date()]
+                if not prior.empty:
+                    last = prior.timestamp.map(lambda x: pd.Timestamp(x).date()).max()
+                    self._prior_tail = prior[prior.timestamp.map(lambda x: pd.Timestamp(x).date()) == last].tail(20)
+        except Exception as exc:
+            self._prior_tail_error = f"{type(exc).__name__}: {exc}"
+        return self._prior_tail
+
+    @staticmethod
+    def _post_entry_bars(trade: dict, candles: pd.DataFrame) -> pd.DataFrame:
+        """Completed bars that started after the fill (the in-progress bar at entry is excluded)."""
+        if candles.empty:
+            return candles
+        opened_at = pd.Timestamp(trade["opened_at"])
+        opened_at = opened_at.tz_localize(IST) if opened_at.tzinfo is None else opened_at.tz_convert(IST)
+        first_full_bar = opened_at.ceil("5min")
+        ordered = candles.sort_values("timestamp")
+        stamps = ordered.timestamp.map(lambda x: pd.Timestamp(x).tz_localize(IST) if pd.Timestamp(x).tzinfo is None
+                                       else pd.Timestamp(x).tz_convert(IST))
+        return ordered[stamps >= first_full_bar]
+
+    def _manage_fb_paper_trade(self, trade: dict, payload: dict, candles: pd.DataFrame,
+                               bid: float, now: pd.Timestamp) -> list[dict]:
+        """Half off at 1R, stop to breakeven, then ATR trail; flat at 15:20."""
+        events: list[dict] = []
+        opened_at = pd.Timestamp(trade["opened_at"])
+        opened_at = opened_at.tz_localize(IST) if opened_at.tzinfo is None else opened_at.tz_convert(IST)
+        if opened_at.date() < now.date():
+            state = {"partial_bar": None, "exit_reason": "overnight_safety_exit", "exit_bar": None,
+                     "current_stop": float(trade["spot_stop"])}
+        else:
+            state = fb.replay_exit(payload["exit_plan"], self._post_entry_bars(trade, candles))
+        partial_done = bool(payload.get("partials") or payload.get("partial_skipped"))
+        if state["partial_bar"] and not partial_done:
+            lots = int(trade["quantity"]) // max(1, int(trade["lot_size"]))
+            if lots < 2:
+                payload["partial_skipped"] = "single lot: whole position moves to breakeven and trails"
+                self.store.update_trade(trade["trade_id"], payload=json.dumps(payload, default=str))
+                trade["payload"] = json.dumps(payload, default=str)
+                events.append({"type": "PAPER_FB_PARTIAL_SKIPPED", "trade_id": trade["trade_id"],
+                               "trigger_bar": state["partial_bar"], "reason": payload["partial_skipped"]})
+            elif bid > 0:
+                result = partial_close_paper_trade(trade, bid, lots // 2, "partial_target_1r", self.cfg, self.store)
+                trade["quantity"] = int(trade["quantity"]) - result["quantity"]
+                payload.setdefault("partials", []).append(result)
+                trade["payload"] = json.dumps(payload, default=str)
+                events.append({"type": "PAPER_PARTIAL_EXIT", "trade_id": trade["trade_id"],
+                               "trigger_bar": state["partial_bar"], **result})
+            else:
+                events.append({"type": "PAPER_EXIT_BLOCKED_NO_BID", "trade_id": trade["trade_id"],
+                               "trigger": "partial_target_1r", "trigger_bar": state["partial_bar"],
+                               "reason": "No positive executable bid for the partial exit"})
+        reason, trigger_ts = state["exit_reason"], state["exit_bar"]
+        if reason is None and bid > 0 and bid <= float(trade["premium_stop"]):
+            reason = "premium_backstop"
+        if reason is None and now.time() >= time(15, 20):
+            reason = "intraday_time_exit"
+        if reason:
+            if bid <= 0:
+                events.append({"type": "PAPER_EXIT_BLOCKED_NO_BID", "trade_id": trade["trade_id"],
+                               "trigger": reason, "trigger_bar": trigger_ts,
+                               "reason": "No positive executable bid; position remains open and requires attention"})
+            else:
+                result = close_paper_trade(trade, bid, reason, self.cfg, self.store)
+                events.append({"type": "PAPER_EXIT", "trade_id": trade["trade_id"], "reason": reason,
+                               "trigger_bar": trigger_ts, "strategy": fb.ENTRY_MODE, **result})
+        return events
+
+    def _process_fb_signal(self, sig: dict, expiry_chains: dict, spot: float, ts: pd.Timestamp,
+                           session_date: str, age: float, execute_paper: bool, events: list[dict]) -> dict:
+        """Paper-only path for failed-breakout signals: put choice, sizing, risk gate, paper fill."""
+        def done(status: str, why: str) -> dict:
+            sig.update({"status": status, "reason": sig["reason"] + "; " + why})
+            self.store.save_signal(sig)
+            return sig
+        if age > float(getattr(self.cfg, "max_signal_age_seconds", 180)):
+            return done("STALE_SIGNAL", f"signal is {age:.0f}s old, exceeding MAX_SIGNAL_AGE_SECONDS")
+        option = fb.choose_put(expiry_chains, spot, self.cfg, as_of=ts)
+        if option is None:
+            return done("NO_ELIGIBLE_OPTION", "no front-weekly put near the target strike passed quote/liquidity filters")
+        lot_size = int(option.get("lot_size") or 0)
+        option["lot_size"] = lot_size
+        sig.update({"instrument_key": option["instrument_key"], "expiry": option["expiry"],
+                    "strike": float(option["strike"]), "option_type": "PE",
+                    "option_ltp": float(option["ltp"]), "lot_size": lot_size,
+                    "option_bid": float(option.get("bid") or 0), "option_ask": float(option.get("ask") or 0),
+                    "option_delta": float(option.get("delta") or 0)})
+        gate, gate_reason = pretrade_gate(cfg=self.cfg, store=self.store, session_date=session_date,
+                                           mode="PAPER", now=ts.to_pydatetime(), data_age_seconds=age)
+        if not gate:
+            return done("BLOCKED_BY_RISK", gate_reason)
+        sized = fb.size_put(premium=float(option["ask"]) + self.cfg.slippage_points, lot_size=lot_size,
+                            spot_risk_points=float(sig["exit_plan"]["risk"]),
+                            delta=float(option.get("delta") or 0), cfg=self.cfg) if lot_size else None
+        if sized is None or not sized.allowed:
+            return done("BLOCKED_BY_SIZING", sized.reason if sized else "Lot size missing from contract master")
+        sig.update({"lots": sized.lots, "quantity": sized.quantity, "estimated_risk": sized.estimated_risk,
+                    "status": "READY", "reason": sig["reason"] + "; " + gate_reason})
+        self.store.save_signal(sig)
+        if execute_paper:
+            result = stage_fb_paper_trade(sig, option, sized, self.cfg, self.store)
+            if result.get("status") == "OPEN":
+                events.append({"type": "PAPER_ENTRY", "signal_id": sig["signal_id"], "strategy": fb.ENTRY_MODE, **result})
+        return sig
+
     @staticmethod
     def _first_spot_exit_trigger(trade: dict, candles: pd.DataFrame) -> tuple[str | None, str | None]:
         """Find the first fully post-entry 5m bar that hit a spot stop/target.
@@ -177,6 +299,13 @@ class TradingEngine:
                           if not all_options.empty else pd.DataFrame())
             q = quote_rows.iloc[-1] if not quote_rows.empty else None
             bid = float(q.bid) if q is not None and pd.notna(q.bid) else 0.0
+            try:
+                payload = json.loads(trade.get("payload") or "{}")
+            except (TypeError, ValueError):
+                payload = {}
+            if payload.get("strategy") == fb.ENTRY_MODE and payload.get("exit_plan"):
+                events.extend(self._manage_fb_paper_trade(trade, payload, candles, bid, now))
+                continue
             if reason is None and bid > 0 and bid <= float(trade["premium_stop"]):
                 reason = "premium_stop"
             if reason is None and now.time() >= time(15, 20):
@@ -253,6 +382,12 @@ class TradingEngine:
         age = max(0.0, (ts - pd.Timestamp(candles.iloc[-1].timestamp) - pd.Timedelta(minutes=5)).total_seconds())
         strategy_cfg = self.strategy_settings()
         signals, indicated, context = evaluate_signals(candles, levels, strategy_cfg)
+        fb_signals: list[dict] = []
+        if bool(getattr(self.cfg, "fb_enabled", False)):
+            fb_signals, fb_diag = fb.evaluate_failed_breakout(candles, daily, self.cfg, self._prior_session_tail(ts))
+            if getattr(self, "_prior_tail_error", None):
+                fb_diag["atr_warmup_error"] = self._prior_tail_error
+            context["failed_breakout"] = fb_diag
         latest_candle_ts = pd.Timestamp(candles.iloc[-1].timestamp).isoformat()
         self.store.save_diagnostics(context.get("diagnostics", []), latest_candle_ts, ts.isoformat())
         spot = float(candles.iloc[-1].close)
@@ -266,6 +401,9 @@ class TradingEngine:
         events.extend(self._manage_paper_positions(candles, option_frame, ts))
         events.extend(self._manage_live_positions(candles, option_frame, ts))
         processed = []
+        for sig in fb_signals:
+            processed.append(self._process_fb_signal(sig, expiry_chains, spot, ts, session_date,
+                                                     max(0.0, age), execute_paper, events))
         for sig in signals:
             signal_age = max(0.0, age)
             if signal_age > float(getattr(self.cfg, "max_signal_age_seconds", 180)):
@@ -426,6 +564,8 @@ class TradingEngine:
         if not row:
             raise KeyError("Signal not found")
         sig = dict(row)
+        if sig.get("entry_mode") == fb.ENTRY_MODE:
+            raise ValueError("Failed-breakout signals are paper only and cannot be staged for live orders")
         if sig["status"] != "READY":
             raise ValueError("Only READY signals can be staged for live approval")
         now = pd.Timestamp.now(tz=IST)

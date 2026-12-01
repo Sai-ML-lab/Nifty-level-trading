@@ -19,6 +19,8 @@ A standalone, Upstox-connected NIFTY intraday trading application built around a
 - Contract selection: CE for bullish spot signals and PE for bearish spot signals; filters premium, bid/ask spread, volume, OI and distance from ATM, then ranks candidates by liquidity and spread quality across eligible expiries.
 - Execution: long options only (buy CE / buy PE). The application does not write options or open short-option positions.
 
+- Optional second strategy, **paper only**: the morning failed-breakout short (`FB_ENABLED=1`). See [docs/FAILED_BREAKOUT_PAPER.md](docs/FAILED_BREAKOUT_PAPER.md). It is off by default and can never be staged as a live order. To run it free every trading day on GitHub Actions, see [docs/DEPLOY_FREE_PAPER.md](docs/DEPLOY_FREE_PAPER.md).
+
 The defaults are intentionally conservative and configurable. They are not tuned or claimed to be profitable. Check the current NIFTY lot size returned by the Upstox contract master; it is not hardcoded.
 
 ## Project layout

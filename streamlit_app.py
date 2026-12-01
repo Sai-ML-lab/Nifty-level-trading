@@ -334,7 +334,8 @@ with live:
     st.warning("Live order placement is off by default. Arming requires LIVE_TRADING_ENABLED=1, ALLOW_LIVE_ORDERS=1 and UPSTOX_ACCESS_TOKEN in your local .env. Each order, including exits, requires a matching approval phrase.")
     live_signals = store.recent_signals(100)
     if not live_signals.empty:
-        ready = live_signals[live_signals.status == "READY"]
+        # Failed-breakout signals are paper only and are never offered for live staging.
+        ready = live_signals[(live_signals.status == "READY") & (live_signals.entry_mode != "FAILED_BREAKOUT")]
         if not ready.empty:
             ready_by_id = {x["signal_id"]: x for x in ready.to_dict("records")}
             selected_signal_id = st.selectbox("Signal to stage for live approval", options=list(ready_by_id),
