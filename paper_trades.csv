@@ -1,0 +1,1 @@
+trade_id,signal_id,mode,direction,instrument_key,expiry,entry_price,quantity,lot_size,spot_entry,spot_stop,spot_target,premium_stop,status,opened_at,exit_price,exited_at,exit_reason,gross_pnl,charges,net_pnl,broker_order_id
