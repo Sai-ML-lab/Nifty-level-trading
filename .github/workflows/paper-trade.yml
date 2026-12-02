@@ -5,9 +5,11 @@ name: paper-trade
 
 on:
   schedule:
-    # GitHub cron is UTC and can start late, so both runs start well before they are needed.
-    - cron: "37 2 * * 1-5"   # 08:07 IST: waits for 09:15, trades the morning, hands over at 12:00
-    - cron: "17 5 * * 1-5"   # 10:47 IST: queues behind the morning run, then runs to 15:32
+    # GitHub cron is UTC and best effort: it can start late or skip a trigger entirely.
+    # So it fires hourly, 08:07-15:07 IST. A trigger that lands while a session is running
+    # queues behind it (see concurrency) and takes over at the hand-over; one that starts
+    # after 15:32 only exports the ledger. A morning session hands over at 12:00 (6 h job cap).
+    - cron: "37 2-9 * * 1-5"
   workflow_dispatch:
     inputs:
       stop_at:

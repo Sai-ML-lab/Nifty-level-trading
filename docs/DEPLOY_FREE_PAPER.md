@@ -28,10 +28,19 @@ Do **not** add `UPSTOX_ACCESS_TOKEN`: the runner refuses to start if a trading t
 
 ## What runs, and when (IST)
 
-| Run | Starts (cron, may be late) | Trades | Ends |
-|---|---|---|---|
-| Morning | 08:07 | 09:15 onwards | 12:00, then saves the database |
-| Afternoon | 10:47, queues behind the morning run | from ~12:00 | 15:32, after the 15:20 time exit |
+The workflow is triggered every hour from 08:07 to 15:07 IST on weekdays. GitHub's
+scheduler is best effort: on 2 Dec 2026 it skipped both of the original 08:07 and 10:47
+triggers, so a single trigger is not enough. Only one run holds the database at a time;
+later triggers wait in the queue (an older waiting one shows as *cancelled* when a newer
+one replaces it, which is harmless).
+
+| Run | Trades | Ends |
+|---|---|---|
+| First run that starts before 11:30 | 09:15 onwards (waits if early) | 12:00, then saves the database |
+| Next run | from the hand-over | 15:32, after the 15:20 time exit |
+| Runs after 15:32 | nothing | at once, after exporting the ledger |
+
+If no run has started by 09:15, start one by hand: Actions → *paper-trade* → Run workflow.
 
 GitHub jobs are capped at 6 hours, hence two runs. One runner owns the database at a time,
 and the failed-breakout exit rebuilds its state from candles, so an open position carries
