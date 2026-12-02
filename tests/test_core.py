@@ -723,9 +723,11 @@ class _FakeEngineClient:
         return self.daily.copy()
 
     def option_contracts(self, instrument_key):
+        # Expiry a week after the candles, so the contract never looks expired.
+        expiry = (pd.Timestamp(self.candles.timestamp.iloc[-1]).normalize() + pd.Timedelta(days=7)).date().isoformat()
         return [
-            {"expiry": "2026-12-01", "instrument_key": "CE-25000", "lot_size": 25},
-            {"expiry": "2026-12-01", "instrument_key": "PE-25000", "lot_size": 25},
+            {"expiry": expiry, "instrument_key": "CE-25000", "lot_size": 25},
+            {"expiry": expiry, "instrument_key": "PE-25000", "lot_size": 25},
         ]
 
     def option_chain(self, instrument_key, expiry):
