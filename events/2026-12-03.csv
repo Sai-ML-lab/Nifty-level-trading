@@ -1,0 +1,6 @@
+id,event_timestamp,event_type,trade_id,signal_id,payload
+1,2026-12-03T09:15:00.000163+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+2,2026-12-03T09:16:00.129660+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+3,2026-12-03T09:17:00.154269+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+4,2026-12-03T09:18:00.177038+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+5,2026-12-03T09:19:00.200363+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
