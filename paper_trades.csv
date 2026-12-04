@@ -1,1 +1,2 @@
 trade_id,signal_id,mode,direction,instrument_key,expiry,entry_price,quantity,lot_size,spot_entry,spot_stop,spot_target,premium_stop,status,opened_at,exit_price,exited_at,exit_reason,gross_pnl,charges,net_pnl,broker_order_id
+1fcad31545f54735b3ef,c27918a337e1ea4988f8,PAPER,SHORT,NSE_FO|42755,2026-12-08,203.15,65,65,25690.35,25800.225,25580.475,81.26,CLOSED,2026-12-04T10:25:27.885256+05:30,158.85,2026-12-04T10:51:01.316218+05:30,spot_stop,-2879.500000000001,100.0,-2979.500000000001,
