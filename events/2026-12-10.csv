@@ -1,0 +1,8 @@
+id,event_timestamp,event_type,trade_id,signal_id,payload
+13,2026-12-10T09:15:00.000290+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+14,2026-12-10T09:16:00.128003+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+15,2026-12-10T09:17:00.152549+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+16,2026-12-10T09:18:00.178636+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+17,2026-12-10T09:19:00.201675+05:30,ENGINE_ERROR,,,"{""error"":""RuntimeError: Upstox returned no completed NIFTY 5-minute candles""}"
+18,2026-12-10T11:07:48.848924+05:30,ENGINE_ERROR,,,"{""error"":""ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))""}"
+19,2026-12-10T11:11:52.210236+05:30,ENGINE_ERROR,,,"{""error"":""ReadTimeout: HTTPSConnectionPool(host='api.upstox.com', port=443): Read timed out. (read timeout=12.0)""}"
