@@ -1,10 +1,10 @@
-# Paper ledger (updated 2026-12-17 21:30 IST)
+# Paper ledger (updated 2026-12-18 15:32 IST)
 
 - Closed trades: 1
 - Win rate: 0%
 - Net P&L: ₹-2,980 (average ₹-2,980 per trade)
 - Worst trade: ₹-2,980
 
-## Today (2026-12-17)
+## Today (2026-12-18)
 
 No paper trades today.
