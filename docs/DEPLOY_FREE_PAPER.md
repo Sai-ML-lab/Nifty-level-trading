@@ -7,7 +7,7 @@ host, no card to register, and no daily login.
 
 | Option | Cost | Daily login? | Timing | Trade log | Verdict |
 |---|---|---|---|---|---|
-| **GitHub Actions (this repo is public)** | Free: standard runners cost nothing on public repos | No: Upstox Analytics Token lasts 1 year | Cron can start late, so runs start ~1 h early and wait | Kept between runs in the Actions cache; ledger CSVs pushed to a `paper-ledger` branch | **Chosen** |
+| **GitHub Actions (this repo is public)** | Free: standard runners cost nothing on public repos | No: Upstox Analytics Token lasts 1 year | 15-minute best-effort retries; manual fallback available | Kept between runs in the Actions cache; ledger CSVs pushed to a `paper-ledger` branch | **Chosen** |
 | Oracle Cloud Always Free VM (Mumbai) | Free, card needed to sign up | No | Exact (systemd timer) | On the VM's disk | Best fallback if Actions timing ever disappoints; more setup and admin |
 | Your Mac (launchd) | Free | No | Exact, but only while the Mac is awake | Local | Fine if the laptop is always on 09:10–15:35 |
 | Render / Fly.io / Railway free tiers | Free tiers sleep, have no persistent disk, or no longer exist | — | — | Lost on restart | Not suitable |
@@ -28,23 +28,28 @@ Do **not** add `UPSTOX_ACCESS_TOKEN`: the runner refuses to start if a trading t
 
 ## What runs, and when (IST)
 
-The workflow is triggered every hour from 08:07 to 15:07 IST on weekdays. GitHub's
-scheduler is best effort: on 2 Dec 2026 it skipped both of the original 08:07 and 10:47
-triggers, so a single trigger is not enough. Only one run holds the database at a time;
-later triggers wait in the queue (an older waiting one shows as *cancelled* when a newer
-one replaces it, which is harmless).
+The workflow now retries every 15 minutes from **07:37 through 16:22 IST** on weekdays.
+GitHub's scheduler is still best effort and can delay or skip triggers; the shorter retry
+interval improves the odds of getting a runner started early, but it is not a hard
+availability guarantee. Only one run owns the SQLite database at a time. GitHub may keep
+one pending run while another is active; newer pending runs can replace older pending ones.
 
-| Run | Trades | Ends |
+| Run | Behaviour | Ends |
 |---|---|---|
-| First run that starts before 11:30 | 09:15 onwards (waits if early) | 12:00, then saves the database |
-| Next run | from the hand-over | 15:32, after the 15:20 time exit |
-| Runs after 15:32 | nothing | at once, after exporting the ledger |
+| First run that starts before 11:30 | Waits for 09:15, then polls market data | 12:00 and saves the database |
+| Next queued run | Restores the database and continues polling | 15:32, after the 15:20 time exit |
+| Any run that starts after 15:32 | Exports the ledger without market polling | Immediately |
 
 If no run has started by 09:15, start one by hand: Actions → *paper-trade* → Run workflow.
+The run log must show `PAPER_SESSION_START` before 09:30 and repeated timestamped
+polls through the session. A successful green workflow that starts late is not evidence
+of full-session coverage.
 
-GitHub jobs are capped at 6 hours, hence two runs. One runner owns the database at a time,
-and the failed-breakout exit rebuilds its state from candles, so an open position carries
-over the hand-over safely. On a market holiday the run stops after ~20 failed polls.
+GitHub jobs are capped at 6 hours, hence the noon hand-over. One runner owns the database
+at a time, and the failed-breakout exit rebuilds its state from candles, so an open position
+carries over the hand-over safely. On a market holiday the run stops after ~20 failed polls.
+For dependable, time-critical market coverage, use a dedicated scheduler/always-on runner
+rather than relying solely on GitHub's best-effort cron.
 
 Defaults in the workflow: failed-breakout on, the older breakout/retest entries off,
 100-point in-the-money put. Change them without editing code under Settings → Secrets and
@@ -60,7 +65,7 @@ variables → Actions → **Variables**: `FB_ENABLED`, `FB_PUT_ITM_POINTS` (0 = 
 ## Things to know
 
 - **The repo is public**, so run logs and the ledger branch are visible to anyone. They hold prices and paper trades only, never the token (GitHub masks secrets in logs).
-- **Late starts:** GitHub may start scheduled runs late at busy times. Runs start about an hour before they are needed to absorb that.
+- **Late starts:** GitHub may delay or skip scheduled runs even with 15-minute retries. Check that the first session begins before 09:30 IST; manually dispatch it when needed. For dependable, time-critical market coverage, use an always-on runner or an external scheduler.
 - **60-day rule:** GitHub pauses scheduled workflows in public repos after 60 days without repository activity. If that happens, re-enable *paper-trade* in the Actions tab.
 - **Token expiry:** generate a new Analytics Token and update the secret once a year.
 - **Paper results are approximate:** fills use the live ask/bid plus slippage, and charges are estimates.

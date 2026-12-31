@@ -118,15 +118,17 @@ def test_option_chain_normalization_pcr_and_snapshot_fields():
 
 def test_option_selector_scores_liquidity_spread_and_premium():
     c = cfg()
+    as_of = pd.Timestamp.now(tz=IST)
+    expiry = (as_of.normalize() + pd.Timedelta(days=7)).date().isoformat()
     frame = pd.DataFrame([
-        {"expiry": "2026-12-03", "option_type": "CE", "strike": 25000, "spot": 25000,
+        {"expiry": expiry, "option_type": "CE", "strike": 25000, "spot": 25000,
          "instrument_key": "good", "ltp": 100, "bid": 99, "ask": 101, "spread_pct": 0.0198,
          "volume": 10000, "oi": 100000, "score": 0, "lot_size": 65},
-        {"expiry": "2026-12-03", "option_type": "CE", "strike": 25100, "spot": 25000,
+        {"expiry": expiry, "option_type": "CE", "strike": 25100, "spot": 25000,
          "instrument_key": "bad", "ltp": 100, "bid": 80, "ask": 120,
          "volume": 100, "oi": 100, "lot_size": 65},
     ])
-    selected = choose_expiry({"2026-12-03": frame}, 25000, "LONG", c)
+    selected = choose_expiry({expiry: frame}, 25000, "LONG", c, as_of=as_of)
     assert selected is not None
     assert selected["instrument_key"] == "good"
 
@@ -763,6 +765,8 @@ def test_full_engine_pipeline_opens_one_paper_trade_and_persists_diagnostics(tmp
     assert first["option_summary"]["call_intraday_change_oi"] is None
     assert any(s["status"] == "READY" for s in first["signals"])
     assert len(engine.store.open_trades("PAPER")) == 1
+    opened_at = pd.Timestamp(engine.store.open_trades("PAPER").iloc[0]["opened_at"])
+    assert opened_at == now
     assert len(engine.store.recent_diagnostics()) > 0
 
     # Same completed candle cannot create a duplicate position on the next poll.
