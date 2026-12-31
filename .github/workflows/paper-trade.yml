@@ -5,11 +5,10 @@ name: paper-trade
 
 on:
   schedule:
-    # GitHub cron is UTC and best effort: it can start late or skip a trigger entirely.
-    # So it fires hourly, 08:07-15:07 IST. A trigger that lands while a session is running
-    # queues behind it (see concurrency) and takes over at the hand-over; one that starts
-    # after 15:32 only exports the ledger. A morning session hands over at 12:00 (6 h job cap).
-    - cron: "37 2-9 * * 1-5"
+    # Retry every 15 minutes (UTC): 07:37-16:22 IST. GitHub schedules are best effort;
+    # frequent triggers improve the chance of an early session starting. Concurrency keeps
+    # one database owner; queued runs hand over at noon and any run after 15:32 only exports.
+    - cron: "7,22,37,52 2-10 * * 1-5"
   workflow_dispatch:
     inputs:
       stop_at:
