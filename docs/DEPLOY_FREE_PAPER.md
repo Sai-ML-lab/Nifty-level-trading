@@ -7,7 +7,7 @@ host, no card to register, and no daily login.
 
 | Option | Cost | Daily login? | Timing | Trade log | Verdict |
 |---|---|---|---|---|---|
-| **GitHub Actions (this repo is public)** | Free: standard runners cost nothing on public repos | No: Upstox Analytics Token lasts 1 year | Cron can start late, so runs start ~1 h early and wait | Kept between runs in the Actions cache; ledger CSVs pushed to a `paper-ledger` branch | **Chosen** |
+| **GitHub Actions (this repo is public)** | Free: standard runners cost nothing on public repos | No: Upstox Analytics Token lasts 1 year | 15-minute best-effort retries; manual fallback available | Kept between runs in the Actions cache; ledger CSVs pushed to a `paper-ledger` branch | **Chosen** |
 | Oracle Cloud Always Free VM (Mumbai) | Free, card needed to sign up | No | Exact (systemd timer) | On the VM's disk | Best fallback if Actions timing ever disappoints; more setup and admin |
 | Your Mac (launchd) | Free | No | Exact, but only while the Mac is awake | Local | Fine if the laptop is always on 09:10–15:35 |
 | Render / Fly.io / Railway free tiers | Free tiers sleep, have no persistent disk, or no longer exist | — | — | Lost on restart | Not suitable |
@@ -65,7 +65,7 @@ variables → Actions → **Variables**: `FB_ENABLED`, `FB_PUT_ITM_POINTS` (0 = 
 ## Things to know
 
 - **The repo is public**, so run logs and the ledger branch are visible to anyone. They hold prices and paper trades only, never the token (GitHub masks secrets in logs).
-- **Late starts:** GitHub may start scheduled runs late at busy times. Runs start about an hour before they are needed to absorb that.
+- **Late starts:** GitHub may delay or skip scheduled runs even with 15-minute retries. Check that the first session begins before 09:30 IST; manually dispatch it when needed. For dependable, time-critical market coverage, use an always-on runner or an external scheduler.
 - **60-day rule:** GitHub pauses scheduled workflows in public repos after 60 days without repository activity. If that happens, re-enable *paper-trade* in the Actions tab.
 - **Token expiry:** generate a new Analytics Token and update the secret once a year.
 - **Paper results are approximate:** fills use the live ask/bid plus slippage, and charges are estimates.
