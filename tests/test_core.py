@@ -765,6 +765,8 @@ def test_full_engine_pipeline_opens_one_paper_trade_and_persists_diagnostics(tmp
     assert first["option_summary"]["call_intraday_change_oi"] is None
     assert any(s["status"] == "READY" for s in first["signals"])
     assert len(engine.store.open_trades("PAPER")) == 1
+    opened_at = pd.Timestamp(engine.store.open_trades("PAPER").iloc[0]["opened_at"])
+    assert opened_at == now
     assert len(engine.store.recent_diagnostics()) > 0
 
     # Same completed candle cannot create a duplicate position on the next poll.
