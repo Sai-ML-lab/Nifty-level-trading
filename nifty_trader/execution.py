@@ -13,19 +13,21 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 def stage_paper_trade(signal: dict, option: dict, lot_size: int, cfg, store,
-                      *, mode: str = "PAPER") -> dict:
+                      *, mode: str = "PAPER", opened_at: datetime | None = None) -> dict:
     sizing = size_long_option(premium=float(option["ask"]) + float(cfg.slippage_points), lot_size=int(lot_size), cfg=cfg)
     if not sizing.allowed:
         return {"status": "REJECTED", "reason": sizing.reason}
     fill = float(option["ask"]) + cfg.slippage_points
     trade_id = uuid.uuid4().hex[:20]
+    entry_ts = pd.Timestamp(opened_at if opened_at is not None else datetime.now(IST))
+    entry_ts = entry_ts.tz_localize(IST) if entry_ts.tzinfo is None else entry_ts.tz_convert(IST)
     trade = {
         "trade_id": trade_id, "signal_id": signal["signal_id"], "mode": mode,
         "direction": signal["direction"], "instrument_key": option["instrument_key"],
         "expiry": option["expiry"], "entry_price": fill, "quantity": sizing.quantity,
         "lot_size": int(lot_size), "spot_entry": signal["spot_entry"],
         "spot_stop": signal["spot_stop"], "spot_target": signal["spot_target"],
-        "premium_stop": fill * (1 - float(getattr(cfg, "premium_stop_loss_pct", 0.35))), "status": "OPEN", "opened_at": datetime.now(IST).isoformat(),
+        "premium_stop": fill * (1 - float(getattr(cfg, "premium_stop_loss_pct", 0.35))), "status": "OPEN", "opened_at": entry_ts.isoformat(),
         "payload": json.dumps({"sizing": sizing.__dict__, "entry_quote": option}, default=str),
     }
     inserted = store.save_trade(trade)
