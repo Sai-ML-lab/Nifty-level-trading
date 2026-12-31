@@ -458,7 +458,8 @@ class TradingEngine:
                 # Re-attempt a READY signal after a process crash between signal
                 # persistence and trade insertion. The database's unique
                 # (signal_id, mode) index makes this replay idempotent.
-                result = stage_paper_trade(sig, option, lot_size, self.cfg, self.store)
+                result = stage_paper_trade(sig, option, lot_size, self.cfg, self.store,
+                                                  opened_at=ts.to_pydatetime())
                 if result.get("status") == "OPEN":
                     events.append({"type": "PAPER_ENTRY", "signal_id": sig["signal_id"], **result})
             processed.append(sig)
